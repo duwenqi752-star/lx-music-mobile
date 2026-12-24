@@ -22,8 +22,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  android-debug:
-    name: Build installable Android debug APK
+  android-release:
+    name: Build installable Android release APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -33,16 +33,16 @@ jobs:
       - name: Setup project environment
         uses: ./.github/actions/setup
 
-      - name: Build universal debug APK
+      - name: Build universal release APK
         env:
           DISABLE_SVG: 1
         run: |
           cd android
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleRelease
 
       - name: Verify APK output
         run: |
-          APK="android/app/build/outputs/apk/debug/lx-music-mobile-v1.9.4-universal.apk"
+          APK="android/app/build/outputs/apk/release/lx-music-mobile-v1.9.4-universal.apk"
           test -s "$APK"
           ls -lh "$APK"
           sha256sum "$APK"
@@ -50,7 +50,7 @@ jobs:
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: lx-music-liquid-glass-android-debug
-          path: android/app/build/outputs/apk/debug/*universal.apk
+          name: lx-music-liquid-glass-android-release
+          path: android/app/build/outputs/apk/release/*universal.apk
           if-no-files-found: error
           retention-days: 30
