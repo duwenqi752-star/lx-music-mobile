@@ -40,10 +40,19 @@ jobs:
           cd android
           ./gradlew --no-daemon assembleRelease
 
-      - name: Verify APK output
+      - name: Verify APK package, signature, and archive
         run: |
+          set -euo pipefail
           APK="android/app/build/outputs/apk/release/lx-music-mobile-v1.9.4-universal.apk"
           test -s "$APK"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -x "$BUILD_TOOLS/apksigner"
+          test -x "$BUILD_TOOLS/aapt"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          "$BUILD_TOOLS/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
+          grep -q "^package: name='cn.toside.music.mobile'" /tmp/apk-badging.txt
+          unzip -t "$APK"
+          unzip -l "$APK" | grep -q 'assets/index.android.bundle'
           ls -lh "$APK"
           sha256sum "$APK"
 
