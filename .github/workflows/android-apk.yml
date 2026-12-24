@@ -1,5 +1,4 @@
 name: Build Liquid Glass Android APK
-# Re-run after fixing the missing-keystore Gradle configuration.
 
 on:
   push:
@@ -19,13 +18,13 @@ permissions:
 
 concurrency:
   group: liquid-glass-android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   android-release:
-    name: Build installable Android release APK
+    name: Build, inspect, and install Android APKs
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,30 +32,46 @@ jobs:
       - name: Setup project environment
         uses: ./.github/actions/setup
 
-      - name: Build universal release APK
+      - name: Build universal APK for emulator verification
         env:
           DISABLE_SVG: 1
         run: |
+          set -euo pipefail
           cd android
-          ./gradlew --no-daemon assembleRelease
+          ./gradlew --no-daemon clean assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64
+          cp app/build/outputs/apk/release/lx-music-mobile-v1.9.4-universal.apk /tmp/lx-music-universal.apk
 
-      - name: Verify APK package, signature, and archive
+      - name: Build ARM64 APK for Xiaomi 13
+        env:
+          DISABLE_SVG: 1
         run: |
           set -euo pipefail
-          APK="android/app/build/outputs/apk/release/lx-music-mobile-v1.9.4-universal.apk"
-          test -s "$APK"
-          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          test -x "$BUILD_TOOLS/apksigner"
-          test -x "$BUILD_TOOLS/aapt"
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
-          "$BUILD_TOOLS/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
-          grep -q "^package: name='cn.toside.music.mobile'" /tmp/apk-badging.txt
-          unzip -t "$APK"
-          unzip -l "$APK" | grep -q 'assets/index.android.bundle'
-          ls -lh "$APK"
-          sha256sum "$APK"
+          cd android
+          ./gradlew --no-daemon clean assembleRelease -PreactNativeArchitectures=arm64-v8a
+          cp app/build/outputs/apk/release/lx-music-mobile-v1.9.4-universal.apk app/build/outputs/apk/release/lx-music-mobile-v1.9.4-arm64.apk
 
-      - name: Install APK on Android emulator
+      - name: Verify both APKs and ARM64 contents
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          for APK in /tmp/lx-music-universal.apk android/app/build/outputs/apk/release/lx-music-mobile-v1.9.4-arm64.apk; do
+            test -s "$APK"
+            "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+            "$BUILD_TOOLS/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
+            grep -q "^package: name='cn.toside.music.mobile'" /tmp/apk-badging.txt
+            unzip -t "$APK"
+            unzip -l "$APK" | grep -q 'assets/index.android.bundle'
+            "$BUILD_TOOLS/zipalign" -c -v 4 "$APK"
+            ls -lh "$APK"
+            sha256sum "$APK"
+          done
+          unzip -Z1 android/app/build/outputs/apk/release/lx-music-mobile-v1.9.4-arm64.apk | grep '^lib/' | cut -d/ -f2 | sort -u | grep -qx 'arm64-v8a'
+          if unzip -Z1 android/app/build/outputs/apk/release/lx-music-mobile-v1.9.4-arm64.apk | grep '^lib/' | cut -d/ -f2 | sort -u | grep -Ev '^arm64-v8a$'; then
+            echo "Unexpected non-ARM64 native libraries found"
+            exit 1
+          fi
+
+      - name: Install universal APK on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -67,17 +82,20 @@ jobs:
           disable-animations: true
           script: |
             set -euo pipefail
-            APK="$GITHUB_WORKSPACE/android/app/build/outputs/apk/release/lx-music-mobile-v1.9.4-universal.apk"
+            APK="/tmp/lx-music-universal.apk"
+            adb devices
             adb install -r "$APK"
             adb shell pm path cn.toside.music.mobile
             adb shell monkey -p cn.toside.music.mobile 1
             sleep 10
             adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
 
-      - name: Upload installable APK
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
-          name: lx-music-liquid-glass-android-release
-          path: android/app/build/outputs/apk/release/*universal.apk
+          name: lx-music-liquid-glass-android-apks
+          path: |
+            /tmp/lx-music-universal.apk
+            android/app/build/outputs/apk/release/lx-music-mobile-v1.9.4-arm64.apk
           if-no-files-found: error
           retention-days: 30
