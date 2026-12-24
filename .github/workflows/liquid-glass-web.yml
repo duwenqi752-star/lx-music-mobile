@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: liquid-glass-web/package-lock.json
+          cache-dependency-path: liquid-glass-web/package.json
       - name: Install dependencies
         run: npm install
       - name: Build production UI
