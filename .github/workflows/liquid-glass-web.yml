@@ -27,6 +27,8 @@ jobs:
           cache-dependency-path: liquid-glass-web/package.json
       - name: Install dependencies
         run: npm install
+      - name: Install official Liquid Glass components (pinned CLI)
+        run: npm run install:glass
       - name: Build production UI
         run: npm run build
       - name: Upload web build
