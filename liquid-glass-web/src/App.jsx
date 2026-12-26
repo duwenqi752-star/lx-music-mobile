@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { nativeBridge } from './nativeBridge.js';
+import { sourceCatalog } from './sourceCatalog.js';
 
 const tabs = [
   { id: 'home', label: '推荐', icon: '⌂' },
@@ -21,6 +22,7 @@ export default function App() {
   const [connected, setConnected] = useState(nativeBridge.available);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [copiedSource, setCopiedSource] = useState('');
 
   const current = player.currentTrack;
   const title = current?.title || current?.name || '尚未播放';
@@ -76,6 +78,16 @@ export default function App() {
 
   const visible = useMemo(() => tracks, [tracks]);
 
+  const copySource = async source => {
+    try {
+      await navigator.clipboard.writeText(source.url);
+      setCopiedSource(source.id);
+      setNotice(`已复制「${source.name}」地址，可在音源管理中选择在线导入。`);
+    } catch {
+      setNotice('复制失败，请打开上游仓库复制音源地址。');
+    }
+  };
+
   const playTrack = async track => {
     if (!track) return;
     const result = await run('player.play', { track });
@@ -118,7 +130,15 @@ export default function App() {
     </section>
     <section className="section-head"><div><small>{tab.toUpperCase()} / MUSIC</small><h2>{tabs.find(item => item.id === tab)?.label || '为你精选'}</h2></div><button className="text-button" onClick={() => loadTab('library')}>刷新音乐库 ↗</button></section>
     {notice && <div className="bridge-notice" role="status">{notice}</div>}
-    {!connected ? <section className="empty-state"><div className="empty-icon">⌁</div><h3>尚未连接原生播放器</h3><p>当前页面还没有接入 Android 原生桥接服务。为避免误导，这里不会展示虚构歌曲或假播放状态。</p><button className="retry-button" onClick={refresh}>重新连接</button></section> :
+    {tab === 'sources' ? <section className="source-area">
+      <div className="source-intro"><b>发现可用音源</b><p>选择第三方维护的洛雪兼容 JS 音源，复制地址后在播放器的「音源管理 → 在线导入」中添加。导入前请先查看上游说明。</p></div>
+      {sourceCatalog.map(source => <article className="source-card" key={source.id}>
+        <div className="source-card-top"><div><b>{source.name}</b><small>{source.platforms}</small></div><span className="source-tag">JS 音源</span></div>
+        <p>{source.status}</p>
+        <div className="source-actions"><button className="retry-button" onClick={() => copySource(source)}>{copiedSource === source.id ? '已复制地址' : '复制导入地址'}</button><a href={source.upstream} target="_blank" rel="noreferrer">查看上游项目 ↗</a></div>
+      </article>)}
+      <p className="source-warning">安全提醒：JS 音源属于可执行插件，可能访问网络并处理请求。只导入可信来源；软件应在导入前展示来源、权限和风险提示，不自动执行未经确认的脚本。音源可用性及版权授权由上游服务方决定。</p>
+    </section> : !connected ? <section className="empty-state"><div className="empty-icon">⌁</div><h3>尚未连接原生播放器</h3><p>当前页面还没有接入 Android 原生桥接服务。为避免误导，这里不会展示虚构歌曲或假播放状态。</p><button className="retry-button" onClick={refresh}>重新连接</button></section> :
       visible.length ? <section className="track-list">{visible.map((track, index) => <button className="track" key={trackId(track) || index} onClick={() => playTrack(track)}><span className="cover"><b>♫</b></span><span className="track-info"><b>{track.title || track.name || '未知歌曲'}</b><small>{track.artist || track.singer || track.album || '未知艺术家'}</small></span><span className="more">•••</span></button>)}</section> :
       <section className="empty-state compact"><div className="empty-icon">♫</div><h3>{busy ? '正在读取…' : '音乐库暂时为空'}</h3><p>连接音源或扫描本地音乐后，歌曲会显示在这里。</p></section>}
     <section className="feature-card"><div><small>LISTEN WITHOUT LIMITS</small><h3>你的音乐，<br/>由你定义。</h3><p>本地音乐、在线音源与个人歌单，统一管理。</p></div><div className="feature-disc">♫</div></section>
