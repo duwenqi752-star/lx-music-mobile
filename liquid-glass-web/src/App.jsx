@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { nativeBridge } from './nativeBridge.js';
 
 const tabs = [
   { id: 'home', label: '推荐', icon: '⌂' },
@@ -8,31 +9,121 @@ const tabs = [
   { id: 'me', label: '我的', icon: '○' },
 ];
 
-const tracks = [
-  { title: '夜空中最亮的星', artist: '逃跑计划', tag: '华语 · 摇滚', color: 'violet' },
-  { title: '起风了', artist: '买辣椒也用券', tag: '华语 · 流行', color: 'blue' },
-  { title: '稻香', artist: '周杰伦', tag: '华语 · 经典', color: 'amber' },
-];
+const messageOf = error => error instanceof Error ? error.message : String(error || '操作失败');
+const trackId = track => String(track?.id ?? track?.url ?? track?.path ?? '');
 
 export default function App() {
   const [tab, setTab] = useState('home');
   const [query, setQuery] = useState('');
-  const [playing, setPlaying] = useState(false);
-  const [active, setActive] = useState(0);
   const [showSearch, setShowSearch] = useState(false);
-  const visible = useMemo(() => tracks.filter(t => `${t.title}${t.artist}`.toLowerCase().includes(query.toLowerCase())), [query]);
-  const current = tracks[active];
+  const [tracks, setTracks] = useState([]);
+  const [player, setPlayer] = useState({ playing: false, currentTrack: null, position: 0, duration: 0 });
+  const [connected, setConnected] = useState(nativeBridge.available);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  const current = player.currentTrack;
+  const title = current?.title || current?.name || '尚未播放';
+  const artist = current?.artist || current?.singer || '选择一首歌曲开始聆听';
+
+  const run = useCallback(async (action, payload = {}) => {
+    setBusy(true);
+    setNotice('');
+    try {
+      const result = await nativeBridge.request(action, payload);
+      return result;
+    } catch (error) {
+      setNotice(messageOf(error));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
+    setConnected(nativeBridge.available);
+    if (!nativeBridge.available) return;
+    const result = await run('app.bootstrap');
+    if (!result) return;
+    if (result.player) setPlayer(previous => ({ ...previous, ...result.player }));
+    if (Array.isArray(result.tracks)) setTracks(result.tracks);
+  }, [run]);
+
+  useEffect(() => {
+    refresh();
+    const offPlayer = nativeBridge.subscribe('player.state', state => {
+      if (state && typeof state === 'object') setPlayer(previous => ({ ...previous, ...state }));
+    });
+    const offTracks = nativeBridge.subscribe('library.changed', items => {
+      if (Array.isArray(items)) setTracks(items);
+    });
+    const offConnection = nativeBridge.subscribe('bridge.ready', () => {
+      setConnected(true);
+      refresh();
+    });
+    return () => { offPlayer(); offTracks(); offConnection(); };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!query.trim() || !nativeBridge.available) return;
+    const timer = setTimeout(async () => {
+      const result = await run('search.query', { keyword: query.trim(), types: ['song', 'artist', 'album'] });
+      if (Array.isArray(result?.tracks)) setTracks(result.tracks);
+      else if (Array.isArray(result?.results)) setTracks(result.results);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [query, run]);
+
+  const visible = useMemo(() => tracks, [tracks]);
+
+  const playTrack = async track => {
+    if (!track) return;
+    const result = await run('player.play', { track });
+    if (result?.player) setPlayer(previous => ({ ...previous, ...result.player }));
+    else if (result?.currentTrack) setPlayer(previous => ({ ...previous, ...result }));
+  };
+
+  const control = async action => {
+    const result = await run(action);
+    if (result?.player) setPlayer(previous => ({ ...previous, ...result.player }));
+    else if (result && typeof result === 'object') setPlayer(previous => ({ ...previous, ...result }));
+  };
+
+  const loadTab = async nextTab => {
+    setTab(nextTab);
+    if (nextTab === 'library') {
+      const result = await run('library.list', { limit: 100 });
+      if (Array.isArray(result?.tracks)) setTracks(result.tracks);
+    } else if (nextTab === 'sources') {
+      await run('sources.list');
+    } else if (nextTab === 'discover') {
+      const result = await run('discover.recommendations');
+      if (Array.isArray(result?.tracks)) setTracks(result.tracks);
+    }
+  };
 
   return <main className="shell">
     <div className="ambient ambient-a"/><div className="ambient ambient-b"/>
-    <header className="topbar"><div className="brand"><span className="brand-mark">LX</span><div><b>LX MUSIC</b><small>LIQUID GLASS EDITION</small></div></div><button className="icon-button" aria-label="搜索" onClick={() => setShowSearch(v => !v)}>⌕</button></header>
-    {showSearch && <div className="search-wrap"><span>⌕</span><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索歌曲、歌手、专辑"/><button onClick={() => {setQuery('');setShowSearch(false)}}>取消</button></div>}
-    <section className="hero"><div className="eyebrow">YOUR MUSIC, YOUR SPACE</div><h1>让每一首歌<br/><em>都有自己的光。</em></h1><p>为热爱音乐的人，重新整理聆听体验。</p><div className="hero-orb"><div className="orb-core">♫</div><i/><i/><i/></div><div className="hero-foot"><span>LIQUID GLASS / 01</span><span>沉浸 · 简洁 · 自由</span></div></section>
-    <section className="section-head"><div><small>CURATED FOR YOU</small><h2>{tab === 'home' ? '为你精选' : tabs.find(t => t.id === tab)?.label}</h2></div><button className="text-button" onClick={() => setTab('library')}>查看全部 ↗</button></section>
-    <section className="track-list">{visible.map((track, i) => <button className="track" key={track.title} onClick={() => {setActive(tracks.indexOf(track));setPlaying(true)}}><span className={`cover ${track.color}`}><b>♫</b></span><span className="track-info"><b>{track.title}</b><small>{track.artist} · {track.tag}</small></span><span className="more">•••</span></button>)}</section>
-    <section className="feature-card"><div><small>LISTEN WITHOUT LIMITS</small><h3>你的音乐，<br/>由你定义。</h3><p>连接你的音乐库与音源，打造专属聆听空间。</p></div><div className="feature-disc">♫</div></section>
-    <div className="mini-player"><div className={`mini-cover ${current.color}`}>♫</div><div className="mini-meta"><b>{current.title}</b><small>{current.artist}</small></div><button className="play-button" onClick={() => setPlaying(v => !v)}>{playing ? 'Ⅱ' : '▶'}</button></div>
-    <nav className="tabbar">{tabs.map(t => <button key={t.id} className={tab === t.id ? 'tab active' : 'tab'} onClick={() => setTab(t.id)}><span>{t.icon}</span><small>{t.label}</small></button>)}</nav>
+    <header className="topbar">
+      <div className="brand"><span className="brand-mark">LX</span><div><b>LX MUSIC</b><small>LIQUID GLASS EDITION</small></div></div>
+      <button className="icon-button" aria-label="搜索" onClick={() => setShowSearch(value => !value)}>⌕</button>
+    </header>
+    {showSearch && <div className="search-wrap"><span>⌕</span><input autoFocus value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索歌曲、歌手、专辑"/><button onClick={() => { setQuery(''); setShowSearch(false); }}>取消</button></div>}
+    <section className="hero">
+      <div className="eyebrow">YOUR MUSIC, YOUR SPACE</div>
+      <h1>让每一首歌<br/><em>都有自己的光。</em></h1>
+      <p>连接原生音乐引擎，播放你的真实音乐。</p>
+      <div className="hero-orb"><div className="orb-core">♫</div><i/><i/><i/></div>
+      <div className="hero-foot"><span>LIQUID GLASS / 01</span><span>{connected ? '原生播放器已连接' : '等待 Android 原生播放器'}</span></div>
+    </section>
+    <section className="section-head"><div><small>{tab.toUpperCase()} / MUSIC</small><h2>{tabs.find(item => item.id === tab)?.label || '为你精选'}</h2></div><button className="text-button" onClick={() => loadTab('library')}>刷新音乐库 ↗</button></section>
+    {notice && <div className="bridge-notice" role="status">{notice}</div>}
+    {!connected ? <section className="empty-state"><div className="empty-icon">⌁</div><h3>尚未连接原生播放器</h3><p>当前页面还没有接入 Android 原生桥接服务。为避免误导，这里不会展示虚构歌曲或假播放状态。</p><button className="retry-button" onClick={refresh}>重新连接</button></section> :
+      visible.length ? <section className="track-list">{visible.map((track, index) => <button className="track" key={trackId(track) || index} onClick={() => playTrack(track)}><span className="cover"><b>♫</b></span><span className="track-info"><b>{track.title || track.name || '未知歌曲'}</b><small>{track.artist || track.singer || track.album || '未知艺术家'}</small></span><span className="more">•••</span></button>)}</section> :
+      <section className="empty-state compact"><div className="empty-icon">♫</div><h3>{busy ? '正在读取…' : '音乐库暂时为空'}</h3><p>连接音源或扫描本地音乐后，歌曲会显示在这里。</p></section>}
+    <section className="feature-card"><div><small>LISTEN WITHOUT LIMITS</small><h3>你的音乐，<br/>由你定义。</h3><p>本地音乐、在线音源与个人歌单，统一管理。</p></div><div className="feature-disc">♫</div></section>
+    <div className="mini-player"><div className="mini-cover">♫</div><div className="mini-meta"><b>{title}</b><small>{artist}</small></div><button className="play-button" disabled={!connected || busy} onClick={() => control(player.playing ? 'player.pause' : 'player.resume')}>{player.playing ? 'Ⅱ' : '▶'}</button><button className="play-button next-button" disabled={!connected || busy} onClick={() => control('player.next')}>»</button></div>
+    <nav className="tabbar">{tabs.map(item => <button key={item.id} className={tab === item.id ? 'tab active' : 'tab'} onClick={() => loadTab(item.id)}><span>{item.icon}</span><small>{item.label}</small></button>)}</nav>
     <footer>DESIGNED FOR THE WAY YOU LISTEN <span>·</span> LX MUSIC</footer>
   </main>;
 }
