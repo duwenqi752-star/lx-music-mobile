@@ -6,16 +6,22 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "install:glass": "npx shadcn@4.24.1 add https://liquidglass.onemorethink.dev/r/liquid-glass.json --yes",
+    "build:glass": "npm run install:glass && npm run build"
   },
   "dependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "vite": "^6.0.0"
+    "vite": "^6.0.0",
+    "lucide-react": "^0.468.0"
   },
   "devDependencies": {
     "typescript": "^5.7.0",
     "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0"
+    "@types/react-dom": "^19.0.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.1.0"
   }
 }
